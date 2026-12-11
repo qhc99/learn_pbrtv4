@@ -1,0 +1,9 @@
+# Local IDE & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local build artifacts (if building pbrt-v4 out-of-source)
+build/
+out/
