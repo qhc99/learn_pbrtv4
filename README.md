@@ -63,8 +63,8 @@
   - `2.1` 期望/方差/无偏与一致性估计、`OneMinusEpsilon` 与 Welford 方差 · `2.2` 方差缩减（分层、重要性采样、MIS Balance/Power Heuristic、俄罗斯轮盘赌与分裂） · `2.3` 逆变换采样（`SampleDiscrete` 的 `uRemapped` 复用、`SampleLinear` 分子有理化、指数/逻辑斯蒂/牛顿求逆） · `2.4` 分布间变换（微元概率守恒与 Jacobian、边缘+条件法、同心圆盘、球面/圆锥、Malley 余弦半球、v4 Heitz 无开方三角形采样）
 - [x] **Ch 03. Geometry and Transformations** — [notes/ch03-geometry-transforms.md](./notes/ch03-geometry-transforms.md)
   - `3.1` 左手系与 Duff 2017 无奇点正交基 `Frame` · `3.2–3.5` CRTP `Tuple`、`Point/Vector/Normal` 类型隔离、FMA `DifferenceOfProducts` 与弦长 `AngleBetween` · `3.6` 只读 `Ray` 与 `RayDifferential` · `3.7` `Bounds` 半开区间与 `1+2γ₃` 防漏交平板求交 · `3.8` 球面多边形 Girard/Eriksson 面积、v4 `OctahedralVector` 4 字节方向压缩与 `DirectionCone` 方向包围锥 · `3.9–3.10` `Transform` 正逆双矩阵、`RotateFromTo` 双反射、法线逆转置、`AnimatedTransform` 极分解与导数求根运动包围盒 · `3.11` `SurfaceInteraction` 双套微分几何与正规方程 UV 偏导传播
-- [ ] **Ch 04. Radiometry, Spectra, and Color** — [notes/ch04-radiometry-spectra-color.md](notes/ch04-radiometry-spectra-color.md)
-  - `4.1–4.2` 辐射度量学四核心量 ($\Phi, I, E, L$) 与积分恒等式 · `4.3` BRDF/BTDF/BSDF 与 BSSRDF 理论定义 · `4.4` 发光体与黑体辐射（Planck 定律） · `4.5` 光谱表示（`Spectrum` 接口、`Dense/PiecewiseLinear`、`SampledSpectrum` 与 `SampledWavelengths`） · `4.6` 色彩科学（CIE XYZ、色域矩阵、`RGBColorSpace`、`RGBSigmoidPolynomial` 光谱提升）
+- [x] **Ch 04. Radiometry, Spectra, and Color** — [notes/ch04-radiometry-spectra-color.md](./notes/ch04-radiometry-spectra-color.md)
+  - `4.1–4.2` 辐射度量四级导数 ($\Phi, I, E/M, L$)、真空辐射度沿射线守恒证明、光度学 $V(\lambda)$ 归一化与面积-立体角雅可比 · `4.3` BRDF/BTDF/BSDF 互易性与能量守恒及 BSSRDF 八维扩展 · `4.4` 普朗克黑体定律、维恩峰值归一化与 CIE 标准日光 `Spectra::D` · `4.5` v4 双层全光谱架构（`Spectrum` `TaggedPointer`、4 波长双曲正割分层采样 `SampleVisible`、英雄波长色散终止 `TerminateSecondary` 无偏证明） · `4.6` CIE 1931 XYZ、`RGBColorSpace` 原色矩阵推导、四大色域与 Bradford 白平衡、Jakob–Hanika `RGBSigmoidPolynomial` 光谱提升与三类 RGB 光谱选型
 
 ### Part II: 几何、采样与成像管线 (Rays, Shapes & Sampling)
 - [ ] **Ch 05. Cameras and Film** — [notes/ch05-cameras-film.md](notes/ch05-cameras-film.md)

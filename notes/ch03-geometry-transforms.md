@@ -107,23 +107,36 @@
   - $\cos\theta = \omega_z$，$\sin^2\theta = \max(0, 1 - \omega_z^2)$，$\tan\theta = \sin\theta / \cos\theta$；
   - $\cos\phi = \operatorname{Clamp}(\omega_x / \sin\theta, -1, 1)$（**特判极点 $\sin\theta == 0$ 时返回 $\cos\phi = 1, \sin\phi = 0$ 防 `0/0`**）。
 - **球面三角形与球面四边形面积**（`SphericalTriangleArea` & `SphericalQuadArea`）：
-  - **设计意图（Intent）**：对三角形或矩形面光源做“按立体角均匀采样”时，在光源表面均匀采点的噪声远高于直接在该多边形投影到单位球面上的球面多边形内均匀采样；为此必须精确求出多边形对着色点张开的立体角面积 $\Omega$。
-  - **数学原理（Girard 球面角盈定理）**：单位球面上由大圆弧围成的球面 $N$ 边形，其面积等于所有内角（相邻大圆平面的二面角）之和减去平面 $N$ 边形内角和 $(N - 2)\pi$：
-    - 球面四边形面积：`SphericalQuadArea` 通过四条相邻边叉积归一化得到四个大圆平面法线，求内角和减 $2\pi$；
-    - 球面三角形面积：直接求三个二面角在小立体角下会遭遇 `pi - pi` 灾难性相消，源码改用 **Eriksson (1990) 数值稳定闭式公式**（[L1638-L1641](../pbrt-v4/src/pbrt/util/vecmath.h#L1638)）：
+  - **设计意图（Intent）**：对三角形或矩形面光源采样时，直接在平面面积上均匀采点会因距离与倾角变化产生很大的立体角 PDF 方差；若将面光源顶点投影至以着色点 $\mathbf{p}$ 为球心的**单位球面**，所得球面多边形的面积即为光源对 $\mathbf{p}$ 张开的精确立体角 $\Omega$，从而实现零几何方差的均匀立体角采样（$p(\omega) = 1/\Omega$）。
+  - **Girard 球面角盈定理的 4 个严格前提**：
+    1. **单位球面（半径 $R=1$，角度取弧度制）**：若半径为 $R$，面积须乘 $R^2$；
+    2. **边必须是大圆劣弧（Great-Circle Arcs）**：即过球心 $\mathbf{O}$ 的平面与球面的交线（空间直线段从球心 $\mathbf{p}$ 投影到单位球面上天然是大圆弧；地球纬线圈这类不过球心的“小圆弧”不成立）；
+    3. **内角是球面切线夹角（二面角），而非原三维平面三角形内角**：例如顶点 $\mathbf{a}$ 处的球面内角 $\alpha$，严格定义为过球心的两个大圆平面 $\operatorname{Plane}(\mathbf{O},\mathbf{a},\mathbf{b})$ 与 $\operatorname{Plane}(\mathbf{O},\mathbf{a},\mathbf{c})$ 的二面角；
+    4. **无自交且严格位于同一半球内**（不退化共线，每条边跨度 $< \pi$）。
+  - **四步“月牙双瓣（Lune）”容斥证明**：
+    1. 两条夹角为 $\alpha$ 的大圆在球面交于正反两极点，夹出一瓣月牙形区域（球面二角形），按整圈 $2\pi$ 占整球面积 $4\pi$ 的比例，单瓣面积为 $\frac{\alpha}{2\pi}\cdot 4\pi = 2\alpha$；正反**对顶双瓣**面积为 $4\alpha$；
+    2. 将球面三角形三条边所在大圆全部延长绕球一周，得到 $\alpha, \beta, \gamma$ 三对对顶双瓣，面积总和为 $4\alpha + 4\beta + 4\gamma$；
+    3. 这三对双瓣恰好把整个单位球面（面积 $4\pi$）完整覆盖，其中空白区仅被覆盖 **1 次**，唯独正面球面三角形 $\Delta$（面积 $\Omega$）和球背面对顶三角形 $-\Delta$（面积 $\Omega$）同时落入全部三对双瓣中，各被覆盖了 **3 次**（即每个多算了 **2 次**）；
+    4. 列面积守恒式：$4\alpha + 4\beta + 4\gamma = 4\pi + 2\Omega + 2\Omega \implies \Omega = \alpha + \beta + \gamma - \pi$。（球面 $N$ 边形可沿大圆对角线剖分为 $N-2$ 个球面三角形，累加得 $\Omega = \sum_{i=1}^N \theta_i - (N - 2)\pi$）。
+  - **数值实现**：
+    - `SphericalQuadArea`：由相邻边叉积归一化得到四个大圆截面法线，求四个二面角之和减 $2\pi$；
+    - `SphericalTriangleArea`：直接求三个二面角再减 $\pi$ 在远距小光源（$\alpha+\beta+\gamma \approx \pi$）下会发生严重浮点相消，源码改用 **Eriksson (1990) 数值稳定闭式公式**（[L1638-L1641](../pbrt-v4/src/pbrt/util/vecmath.h#L1638)）：
       $$\Omega = \left| 2 \operatorname{atan2}\!\big(\mathbf{a} \cdot (\mathbf{b} \times \mathbf{c}),\ 1 + \mathbf{a}\cdot\mathbf{b} + \mathbf{a}\cdot\mathbf{c} + \mathbf{b}\cdot\mathbf{c}\big) \right|$$
 
 ### 2. 八面体等面积方向压缩 `OctahedralVector`（v4 新增）
 源码位置：[util/vecmath.h (L1733-L1782)](../pbrt-v4/src/pbrt/util/vecmath.h#L1733)
 
 - **设计意图（Intent）**：存储一个单位方向向量若用 `Vector3f` 需 **12 字节**；在大规模光源树节点、缓存网格法线或 GPU 工作队列中内存带宽开销过大。若改用球坐标 $(\theta, \phi)$ 量化为两个 16 位整数，球面两极处样本极度拥挤而赤道分辨率不足。八面体映射可将任意三维单位向量以**近似均匀的角度分辨率无奇点地压缩为 4 字节**（两个 `uint16_t`）。
-- **折叠映射机制**：
-  1. **$L_1$ 投影至正八面体**：计算 $\mathbf{v}' = \dfrac{\mathbf{v}}{|v_x| + |v_y| + |v_z|}$，此时 $|v'_x| + |v'_y| + |v'_z| = 1$；
-  2. **下半球外翻展开至正方形 $[-1, 1]^2$**：
-     - 若 $v'_z \ge 0$（上半八面体的 4 个面），直接俯视投影取 $(x, y) = (v'_x, v'_y)$，占满菱形 $|x| + |y| \le 1$；
-     - 若 $v'_z < 0$（下半八面体的 4 个面），沿菱形四条斜边向外翻折摊平至正方形 $[-1, 1]^2$ 的四个角落：
-       $$(x, y) = \Big((1 - |v'_y|)\operatorname{sign}(v'_x),\ (1 - |v'_x|)\operatorname{sign}(v'_y)\Big)$$
-  3. **16 位线性量化与解码**：将 $[-1, 1]$ 线性量化至 $[0, 65535]$；解码时由 $v_z = 1 - |x| - |y|$ 判定正负，若 $v_z < 0$ 用完全对称的公式折回下半球并 `Normalize(v)`，最大还原角度误差不足 $0.02^\circ$。
+- **三步几何折叠映射机制（为什么那两行公式就是“折纸展开”？）**：
+  1. **$L_1$ 归一化（从圆球收缩到内接正八面体表面）**：
+     单位球面满足 $L_2$ 范数 $v_x^2 + v_y^2 + v_z^2 = 1$；将其除以 $L_1$ 范数计算 $\mathbf{v}' = \dfrac{\mathbf{v}}{|v_x| + |v_y| + |v_z|}$，所得新点满足 $|v'_x| + |v'_y| + |v'_z| = 1$。在每个卦限内这都是一个连接三个坐标轴单位顶点的正三角形平面（如第一卦限 $x'+y'+z'=1$），8 个卦限恰好拼成一颗正八面体；几何上 $\mathbf{v}'$ 就是射线 $\mathbf{O}\to\mathbf{v}$ 刺穿内接正八面体表面的交点。
+  2. **俯视拍扁与下半球镜面外翻（摊平至 $[-1, 1]^2$ 正方形）**：
+     从 $+Z$ 往下俯视 $XY$ 平面，正八面体的赤道腰线（$z'=0$）是斜放的菱形 $|x'| + |y'| = 1$：
+     - **上半球（$v'_z \ge 0$）**：直接垂直拍扁取 $(u, w) = (v'_x, v'_y)$，恰好填满中间的菱形 $|u| + |w| \le 1$（北极 $+Z$ 落在中心 $(0,0)$）；
+     - **下半球（$v'_z < 0$）**：若直接拍扁会与上半球重叠。将南极点 $(0,0,-1)$ 十字剪开，把下半部 4 个三角形面**沿着赤道菱形的 4 条斜边 $|x|+|y|=1$ 向外翻折摊平**，正好填满正方形 $[-1, 1]^2$ 剩下的四个外角三角形！
+     - **为什么外翻公式是 `(1 - |y'|) * sign(x')`？** 以第一象限（$x' \ge 0, y' \ge 0$）为例，赤道铰链边是直线 $x + y = 1$（即 $x = 1 - y,\ y = 1 - x$）。平面上任意点 $(x', y')$ **关于斜线 $x + y = 1$ 的镜面对称点坐标正是 $(1 - y', 1 - x')$**（例如南极点 $(0,0)$ 翻折后飞到右上顶点 $(1,1)$，而赤道线上的点满足 $x'+y'=1$ 翻折后原地不动，保证跨越赤道时编码连续无跳变）。推广到四个象限乘上各自符号即得：
+       $$(u, w) = \Big((1 - |v'_y|)\operatorname{sign}(v'_x),\ (1 - |v'_x|)\operatorname{sign}(v'_y)\Big)$$
+  3. **16 位线性量化与对称逆解码**：将 $u, w \in [-1, 1]$ 线性映射为两个 `uint16_t`（`[0, 65535]`，合计 4 字节）；解码时先算 $v'_z = 1 - |u| - |w|$——若 $v'_z < 0$（落在外侧四个角），用完全相同的镜面对称公式把 $(u, w)$ 折回菱形内部，最后 `Normalize` 投回单位球面，全方向最大量化误差不足 $0.02^\circ$。
 
 ### 3. 方向包围锥 `DirectionCone`（v4 新增）
 源码位置：[util/vecmath.h (L1785-L1850)](../pbrt-v4/src/pbrt/util/vecmath.h#L1785) · [util/vecmath.cpp (L56-L83)](../pbrt-v4/src/pbrt/util/vecmath.cpp#L56)
@@ -187,12 +200,39 @@
   3. 剥离旋转后得到广义缩放/错切矩阵 $S = R^{-1} M$；并将旋转矩阵 $R$ 转换为单位四元数 $\mathbf{q} = (\mathbf{v}, w)$（若起止四元数 $\mathbf{q}_0 \cdot \mathbf{q}_1 < 0$，将 $\mathbf{q}_1$ 取负以选取球面小于 $180^\circ$ 的最短旋转弧，因 $\mathbf{q}$ 与 $-\mathbf{q}$ 代表同一三维旋转）。
   4. **任意时刻 $t \in [0, 1]$ 插值**：平移 $\mathbf{T}(t)$ 与缩放 $S(t)$ 做线性插值，旋转四元数做恒角速度球面线性插值 `Slerp`（[util/vecmath.h (L1146-L1151)](../pbrt-v4/src/pbrt/util/vecmath.h#L1146)，借助 `SinXOverX` 函数规避夹角 $\theta \to 0$ 时 $\frac{\sin((1-t)\theta)}{\sin\theta}$ 的 `0/0` 奇点），最后合成为 $T(t) R(t) S(t)$。
 
-#### ② 旋转弧线轨迹的精确包围盒 `MotionBounds`
-- **设计意图（Intent）**：构建 BVH 时需要一个包住运动物体在整个快门时间内扫过全部体积的静态 AABB。当变换包含旋转时，顶点走的是弯曲圆弧，**圆弧中段的极值点常常鼓出 $t=0$ 与 $t=1$ 两端包围盒的并集之外**；若仅做起止 `Union`，鼓出部分的几何体会在渲染中被 BVH 直接漏交削掉；若靠密集采样几十个时间点做 `Union`，既慢仍不能 100% 保证包住真极值。
-- **解析导数区间求根（`BoundPointMotion` & `FindZeros`）**：
-  将包围盒 8 个顶点运动轨迹的各坐标分量 $p_c(t)$ 对时间参数 $t \in [0, 1]$ 求导，极值点必满足速度为零：
-  $$\frac{\mathrm{d}p_c(t)}{\mathrm{d}t} = c_1 + (c_2 + c_3 t)\cos(2\theta t) + (c_4 + c_5 t)\sin(2\theta t) = 0$$
-  构造期预先算好系数结构 `DerivativeTerm c1..c5`；查询时先在时间区间 `Interval(0, 1)` 上用**区间算术**评估导数范围——若整个区间导数恒正或恒负则直接剪枝（单调无极值），否则二分递归缩小区间并用 4 步牛顿迭代精确定位零点 $t^*$，将 $p(t^*)$ 并入起止包围盒，实现零漏交且紧致的运动包围。
+#### ② 旋转弧线轨迹的精确包围盒 `MotionBounds`（解析导数 + 区间二分 + 牛顿求根）
+源码位置：[util/transform.cpp (L394-L460)](../pbrt-v4/src/pbrt/util/transform.cpp#L394) · [util/transform.cpp (L1083-L1164)](../pbrt-v4/src/pbrt/util/transform.cpp#L1083) · [util/math.h (L818-L875, L1183-L1196)](../pbrt-v4/src/pbrt/util/math.h#L818)
+
+- **设计意图（Intent）—— 为什么常规做法全部失效？**
+  构建 BVH 需要一个静态 AABB，100% 包住运动物体在归一化时间 $t \in [0, 1]$ 内扫过的全部空间：
+  1. **只合并起止时刻 `Union(M(0)b, M(1)b)` 会削掉圆弧鼓出部**：例如点 $(1, 0)$ 从 $-45^\circ$ 旋转至 $+45^\circ$，起止时刻 $x$ 坐标均为 $\cos 45^\circ \approx 0.707$，但中途 $t=0.5$（$0^\circ$）时 $x$ 达到极值 `1.0`；只取两端并集会导致 $[0.707, 1.0]$ 区间的几何体被 BVH 漏交切掉。
+  2. **离散采样几十个时间步**：开销高且仍可能漏掉两采样点之间的真实波峰。
+  3. **直接解析解或裸跑牛顿法**：下面导出的速度方程是“$t$ 的一次项 $\times$ 三角函数”的超越方程，无初等闭式解；且在 $[0, 1]$ 内可能同时存在波峰与波谷多个极值点，单次牛顿法会漏根或飞出区间。
+
+- **前置定理：为什么只需追踪局部 AABB 的 8 个角点就足以包住整个物体？**
+  在任意固定时刻 $t$，插值变换 $M(t) = T(t)R(t)S(t)$ 是**仿射变换**。局部盒内任意点 $\mathbf{p}$ 均为 8 个角点 $\mathbf{v}_0 \dots \mathbf{v}_7$ 的凸组合（$\mathbf{p} = \sum_{k=0}^7 \lambda_k \mathbf{v}_k,\ \lambda_k \ge 0,\ \sum \lambda_k = 1$），仿射变换保持凸组合不变：$M(t)\mathbf{p} = \sum_{k=0}^7 \lambda_k M(t)\mathbf{v}_k$。因此在任意时刻 $t$，盒内所有点的各轴坐标必介于 8 个角点坐标的最小/最大值之间；只要精确包住 8 个角点在 $t \in [0, 1]$ 上的极值，就严格包住了盒内一切几何体。
+
+- **第一步：轨迹速度方程是怎么推出来的？（为什么会出现二倍角 $2\theta t$？）**
+  固定一个局部角点 $\mathbf{p} = (p_x, p_y, p_z)$，其时刻 $t \in [0, 1]$ 的轨迹为 $\mathbf{p}'(t) = \mathbf{T}(t) + R(t)S(t)\mathbf{p}$：
+  1. **平移与缩放是 $t$ 的一次线性函数**：$\mathbf{T}(t) = (1-t)\mathbf{T}_0 + t\mathbf{T}_1$，$S(t)\mathbf{p} = \mathbf{u} + \mathbf{v}t$。
+  2. **四元数转矩阵产生 $2\theta t$**：设起止四元数 $\mathbf{q}_0, \mathbf{q}_1$ 夹角为 $\theta = \arccos(\mathbf{q}_0 \cdot \mathbf{q}_1) \in [0, \pi/2]$（构造时已将点积为负的 $\mathbf{q}_1$ 取反）。构造与 $\mathbf{q}_0$ 正交的单位四元数 $\mathbf{q}_\perp = \operatorname{Normalize}(\mathbf{q}_1 - (\mathbf{q}_0\cdot\mathbf{q}_1)\mathbf{q}_0)$，则 `Slerp` 化为圆周参数式：
+     $$\mathbf{q}(t) = \mathbf{q}_0 \cos(\theta t) + \mathbf{q}_\perp \sin(\theta t)$$
+     四元数转 $3\times 3$ 旋转矩阵 $R(\mathbf{q})$ 时（[transform.h (L368-L383)](../pbrt-v4/src/pbrt/util/transform.h#L368)），矩阵每个元素都是四元数分量的**二次乘积**（如 $q_x^2, q_x q_y, q_w q_z$），代入 $\mathbf{q}(t)$ 后全部展开为 $\cos^2(\theta t)$、$\sin^2(\theta t)$、$\sin(\theta t)\cos(\theta t)$ 的线性组合。由二倍角降幂公式（$\cos^2(\theta t) = \frac{1+\cos(2\theta t)}{2}$、$\sin(\theta t)\cos(\theta t) = \frac{\sin(2\theta t)}{2}$），$R(t)$ 每个元素均化为 `常数 + cos(2θt) + sin(2θt)`。
+  3. **乘上一次项 $S(t)\mathbf{p}$ 并对 $t$ 求导**：将 $R(t)$ 乘以 $(\mathbf{u} + \mathbf{v}t)$ 再加 $\mathbf{T}(t)$，各轴坐标 $p'_c(t)$ 形如 $k_0 + k_1 t + (k_2 + k_3 t)\cos(2\theta t) + (k_4 + k_5 t)\sin(2\theta t)$。对 $t$ 求一阶导数，轨迹在某轴达到极值的必要条件为该轴速度 $f(t) = 0$：
+     $$f(t) = \frac{\mathrm{d}p'_c(t)}{\mathrm{d}t} = c_1 + (c_2 + c_3 t)\cos(2\theta t) + (c_4 + c_5 t)\sin(2\theta t) = 0$$
+  4. **构造期系数预计算 `DerivativeTerm`**：因 $\mathbf{p}'(t)$ 对局部坐标 $(p_x, p_y, p_z)$ 是仿射的，系数 $c_1 \dots c_5$ 均为 $\mathbf{p}$ 的一次函数 `kc + kx*p.x + ky*p.y + kz*p.z`（[transform.h (L526-L535)](../pbrt-v4/src/pbrt/util/transform.h#L526)）。`AnimatedTransform` 在构造时预先算好这组系数结构体；查询任意角点 $\mathbf{p}$ 时仅需 3 次乘加即可求得标量 $c_1 \dots c_5$。
+
+- **第二步：区间算术二分筛查 + 牛顿精修（`FindZeros` 三阶段流程）**
+  为了在 $t \in [0, 1]$ 内**一个不漏**地找出 $f(t) = 0$ 的所有根：
+  1. **用区间算术（`Interval`）做整段无根剪枝**（[transform.cpp (L1124-L1130)](../pbrt-v4/src/pbrt/util/transform.cpp#L1124)）：
+     把一整段时间范围 $I_t = [t_a, t_b]$ 作为 `Interval` 代入 $f(I_t)$，每步运算严格跟踪函数值可能落入的**保证包络上下界** $[f_{\text{low}}, f_{\text{high}}]$（例如 `Cos(Interval)` [math.h (L1183-L1196)](../pbrt-v4/src/pbrt/util/math.h#L1183) 除了计算两端点余弦，还会检查波谷 $\pi$ 是否落在角度区间内，若是则强制下界 `low = -1`，确保绝不低估极值）。
+     - **剪枝判据**：若算出的导数值域满足 $f_{\text{low}} > 0$（该时段内速度恒正，单调递增）或 $f_{\text{high}} < 0$（速度恒负，单调递减），则 `0` 必不在值域内，该时段**绝对无极值点**，直接 `return` 丢弃整段。
+  2. **跨零区间递归二分（隔离多个极值点）**（[transform.cpp (L1133-L1140)](../pbrt-v4/src/pbrt/util/transform.cpp#L1133)）：
+     若 $0 \in [f_{\text{low}}, f_{\text{high}}]$，且当前递归深度 `depth > 0`（初值 8）同时值域宽度 `dadt.Width() > 1e-3`，则将时间区间对半劈为 $[t_a, t_{\text{mid}}]$ 与 $[t_{\text{mid}}, t_b]$ 分别递归——最多细分至 $1/256$ 宽度，将可能共存的波峰和波谷拆分到不同的单根小区间内。
+  3. **窄区间内 4 步牛顿迭代精修与假阳性剔除**（[transform.cpp (L1142-L1163)](../pbrt-v4/src/pbrt/util/transform.cpp#L1142)）：
+     区间足够窄后，以区间中点 `tNewton` 为初值，利用一阶导 $f(t)$ 与二阶导 $f'(t)$ 执行 4 步牛顿切线迭代 $t \leftarrow t - f(t)/f'(t)$ 收敛至精确根 $t^*$：
+     - **剔除区间相关性高估产生的假根**：区间算术把公式中多次出现的同一变量 $I_t$ 当作独立区间运算，有时会高估上下界宽度（导致原本无根的小区间也跨零）；此时牛顿法求出的 $t^*$ 会飞出当前子区间 `[LowerBound - 1e-3, UpperBound + 1e-3]`，代码直接判断越界将其滤除；
+     - 对落在子区间内的真实极值时刻 $t^*$，插值求出该时刻角点的空间位置 $\mathbf{p}'(t^*)$ 并 `Union` 进包围盒，从而无遗漏地包住整条旋转圆弧。
 
 ---
 
