@@ -67,8 +67,8 @@
   - `4.1–4.2` 辐射度量四级导数 ($\Phi, I, E/M, L$)、真空辐射度沿射线守恒证明、光度学 $V(\lambda)$ 归一化与面积-立体角雅可比 · `4.3` BRDF/BTDF/BSDF 互易性与能量守恒及 BSSRDF 八维扩展 · `4.4` 普朗克黑体定律、维恩峰值归一化与 CIE 标准日光 `Spectra::D` · `4.5` v4 双层全光谱架构（`Spectrum` `TaggedPointer`、4 波长双曲正割分层采样 `SampleVisible`、英雄波长色散终止 `TerminateSecondary` 无偏证明） · `4.6` CIE 1931 XYZ、`RGBColorSpace` 原色矩阵推导、四大色域与 Bradford 白平衡、Jakob–Hanika `RGBSigmoidPolynomial` 光谱提升与三类 RGB 光谱选型
 
 ### Part II: 几何、采样与成像管线 (Rays, Shapes & Sampling)
-- [ ] **Ch 05. Cameras and Film** — [notes/ch05-cameras-film.md](notes/ch05-cameras-film.md)
-  - `5.1` `Camera` 接口、相机空间与光线微分生成、测量方程 $W_e$ · `5.2` 投影相机（正交、透视、薄透镜景深） · `5.3` 球面相机与真实透镜组（`RealisticCamera` 光瞳采样与像差） · `5.4` `Film`（`RGBFilm` / `GBufferFilm`）与传感器响应成像管线
+- [x] **Ch 05. Cameras and Film** — [notes/ch05-cameras-film.md](./notes/ch05-cameras-film.md)
+  - `5.1` `CameraTransform`（`CameraWorld` 防浮点精度退化）、测量方程 $W_{\mathrm{e}}$、双向容错数值光线微分与 `Approximate_dp_dxy` 超采样兜底 · `5.2` 四级投影坐标链、正交/透视矩阵、薄透镜景深与弥散圆推导、`PerspectiveCamera::We` 的 $\cos^4\theta$ 雅可比严格证明 · `5.3` `SphericalCamera` 八面体等面积全景与跨界镜像折叠、`RealisticCamera` 球面透镜组追迹、厚透镜主平面自动调焦、64 桶径向出瞳旋转采样与 $\frac{\cos^4\theta}{p_{\mathrm{pupil}} z_{\mathrm{rear}}^2}$ 渐晕权重证明 · `5.4` `PixelSensor` 24 色卡最小二乘标定、v4 滤波器重要性采样（无锁单像素 `AddSample` vs 原子 `AddSplat`）及 `RGBFilm / GBufferFilm / SpectralFilm`
 - [ ] **Ch 06. Shapes** — [notes/ch06-shapes.md](notes/ch06-shapes.md)
   - `6.1` `Shape` 接口（求交、包围盒、表面积采样、立体角采样） · `6.2–6.4` 二次曲面（`Sphere` / `Cylinder` / `Disk` 偏导数 $\partial p/\partial u, \partial n/\partial u$） · `6.5` `TriangleMesh`（Watertight 水密求交、重心插值） · `6.6` `BilinearPatch` · `6.7` `Curve`（毛发/草叶三次 Bézier 递归求交） · `6.8` **浮点舍入误差管理**（IEEE 754、`γ_n` 上界、`Interval` 区间算术、`pError` 光线起点偏移算法）
 - [ ] **Ch 07. Primitives and Intersection Acceleration** — [notes/ch07-primitives-bvh.md](notes/ch07-primitives-bvh.md)
