@@ -230,6 +230,17 @@ flowchart LR
     StaticAssets -->|"按 4 个波长点现场求值"| SS
 ```
 
+- **为什么单条光线默认捆绑 `NSpectrumSamples = 4` 个波长？（原书 `4.6.6` 选型判据：蒙特卡洛效率甜点 + 硬件 128-bit 对齐）**
+  源码位置：[util/spectrum.h (L36)](../pbrt-v4/src/pbrt/util/spectrum.h#L36) · [util/soa.h (L51-L98)](../pbrt-v4/src/pbrt/util/soa.h#L51)
+  - **概念边界澄清**：`4` 指的是**单条几何光线（1 Ray）一次求交顺带打包计算的波长通道数 $N$**，而非发射 4 条几何光线（像素采样光线数 SPP 可取任意正整数；数学上编译期常量 $N$ 也可改为 $1, 2, 3, 8\dots$，均严格无偏）。
+  - **主因（摊销 BVH 求交开销 vs 降噪边际收益递减）**：单条光线耗时 $T(N) = T_{\mathrm{geom}} + N \cdot T_{\mathrm{spec}}$ 中，与波长无关的 BVH 遍历和几何求交 $T_{\mathrm{geom}}$ 占 $70\%\text{–}85\%$ 大头，而像素总方差 $\sigma_{\mathrm{total}}^2 = \sigma_{\mathrm{path}}^2 + \sigma_{\mathrm{spec}}^2(N)$ 由几何路径方差与光谱采样方差叠加而成：
+    - 若取 $N = 1$：每次昂贵的 BVH 求交仅算 1 个单色波长，画面充满严重彩色噪点，需多发 $3\sim 4$ 倍几何光线才能抹平，单位时间蒙特卡洛效率 $\epsilon = (\sigma^2 T)^{-1}$ 极低；
+    - 从 $N = 1 \to 4$：总耗时仅增加约 $5\%\text{–}15\%$，但 1D 分层采样的 4 个波长已几乎彻底消灭彩色噪点（此时 $\sigma_{\mathrm{spec}}^2(4) \ll \sigma_{\mathrm{path}}^2$，剩余噪点由阴影/间接反弹等几何路径方差主导）；
+    - 若取 $N = 8$ 或 $16$：几何路径只采了 1 条，$\sigma_{\mathrm{path}}^2$ 丝毫不减（总噪点几乎不再下降），但寄存器压力、光谱查表开销和色散时丢弃的伴随槽位翻倍，单位时间效率反而倒退。
+  - **次因（硬件 SIMD 与 GPU `float4` 向量化对齐，决定为何在甜点区间选 `4` 而非 `3`）**：
+    - **CPU 128-bit SIMD**：4 个 32 位 `float` 恰好为 `16 Bytes`，`SampledSpectrum` 的四则运算循环被自动向量化为单条 SSE/NEON 指令，计算 4 通道与计算 3 通道耗时相同且无结构体对齐空洞。
+    - **GPU 128-bit 合并访存**：在 `SOA<SampledSpectrum>` 与 `SOA<SampledWavelengths>`（`util/soa.h:51, 133`）中，源码专门通过编译期分支 `if constexpr ((NSpectrumSamples % 4) == 0)` 启用 `Float4`（CUDA 原生 `make_float4` 单条 128-bit 宽读写指令 `Load4`/`Store4`）；若改为非 4 倍数（如 `3`），则会回退到 `else` 标量分支分 3 次发起 32-bit 访存，带宽利用率显著下降。
+
 ---
 
 ### 2. 静态光谱资产层 `Spectrum` 实现与选型边界
