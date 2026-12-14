@@ -280,11 +280,15 @@ flowchart LR
   - 常规人眼视觉成像（`RGBFilm` 使用 CIE XYZ / 标准相机传感器响应） $\to$ 一律调用 **`SampleVisible(u)`**；
   - 光谱辐射计仿真或需要跨越近紫外/近红外自定义波段 `[lambda_min, lambda_max]` 的科学传感器测量 $\to$ 调用 **`SampleUniform(u, lambda_min, lambda_max)`**。
 
-#### (2) 英雄波长（Hero Wavelength, $\lambda_0$）与色散终止机制 `TerminateSecondary()`
+#### (2) 英雄波长（Hero Wavelength, $\lambda_0$）与色散终止机制 `TerminateSecondary()`：为何零色偏？
+源码位置：[util/spectrum.h (L313-L328)](../pbrt-v4/src/pbrt/util/spectrum.h#L313) · [materials.h (L185-L188)](../pbrt-v4/src/pbrt/materials.h#L185)
+
+![英雄波长圆周循环分层、色散权重补偿与零色偏收敛验证](assets/ch04_hero_wavelength_unbiased.png)
+
 - **设计意图（Why）**：
-  4 个波长共享同一条几何光线路径的前提是**散射方向与波长无关**（如漫反射、粗糙金属微表面法线采样、非色散玻璃）。一旦光线击中**色散电介质**（如棱镜玻璃，折射率 $\eta(\lambda)$ 随波长变化，由斯涅尔定律 $\eta_1\sin\theta_1 = \eta_2(\lambda)\sin\theta_2(\lambda)$ 知 4 个波长的折射光线会分裂成 4 个不同的空间方向）！若在每次色散折射时真的分裂追踪 4 条子光线，经历 $D$ 次内部全反射/折射的钻石会产生 $4^D$ 指数级光线爆炸，还会严重破坏 GPU Wavefront 的线程束一致性。
-- **核心机制与无偏性严格证明（How）**（`spectrum.h:313-328`）：
-  Wilkie et al. (2014) **Hero Wavelength Spectral Sampling** 指定第 0 号槽位的波长 **$\lambda_0$ 为“英雄波长”**，整条光线的几何折射/散射方向决策**永远只听从 $\lambda_0$**。当击中色散界面导致其余 3 个伴随波长（Secondary Wavelengths $\lambda_1, \lambda_2, \lambda_3$）无法再沿 $\lambda_0$ 的折射方向传播时，立即调用 `swl.TerminateSecondary()`：
+  4 个波长共享同一条几何光线路径的前提是**散射方向分布与波长无关**。一旦光线击中**色散电介质**（如棱镜或钻石，`!eta.Is<ConstantSpectrum>()`，折射率 $\eta(\lambda)$ 随波长变化，由斯涅尔定律 $\eta_1\sin\theta_1 = \eta_2(\lambda)\sin\theta_2(\lambda)$ 知 4 个波长的折射光线会分裂成 4 个不同的空间方向）！若在每次色散界面真的分裂出 4 条子光线，经历 $D$ 次内部反射/折射的钻石会产生 $4^D$ 指数级光线爆炸，并彻底破坏 GPU Wavefront 线程束一致性。
+- **核心机制与“为何不偏色”的三重防线（How）**：
+  Wilkie et al. (2014) **Hero Wavelength Spectral Sampling** 指定第 0 号槽位的波长 **$\lambda_0$ 为“英雄波长”**，整条光线的几何折射方向决策**永远只由 $\lambda_0$ 决定**（`Float sampledEta = eta(lambda[0]);`）。当检测到色散材质时，立即调用 `lambda.TerminateSecondary()` 终止后 3 个伴随波长 $\lambda_1, \lambda_2, \lambda_3$：
   ```cpp
   void TerminateSecondary() {
       if (SecondaryTerminated())
@@ -294,16 +298,29 @@ flowchart LR
       pdf[0] /= NSpectrumSamples;
   }
   ```
-  - **为什么必须将 `pdf[0]` 除以 `NSpectrumSamples`（即除以 4），且为何完全无偏？**
-    考察最终胶片色度投影 `SampledSpectrum::ToXYZ`（`spectrum.cpp:213-215`）所使用的统一蒙特卡洛估计量形式（记被积函数为 $g(\lambda) = \bar{m}(\lambda) L(\lambda)$）：
-    - **未终止时**，4 个槽位均有效，`Average()` 将 4 项之和除以 $N=4$：
-      $$\hat{I}_{\mathrm{full}} = \frac{1}{N}\sum_{i=0}^{N-1} \frac{g(\lambda_i)}{p(\lambda_i)} \implies \mathbb{E}[\hat{I}_{\mathrm{full}}] = \frac{1}{N}\sum_{i=0}^{N-1} \int_{\Lambda}\frac{g(\lambda)}{p(\lambda)}p(\lambda)\,\mathrm{d}\lambda = \frac{1}{N}\cdot N I = I$$
-    - **调用 `TerminateSecondary()` 后**，$i = 1, 2, 3$ 槽位的 `pdf[i]` 被置为 `0`。`ToXYZ` 中使用 `SafeDiv(a, b)`（当 `b[i] == 0` 时严格返回 `0`，避免 `0/0 = NaN`），后 3 个槽位贡献清零；而 0 号槽位的概率密度被更新为 $p'(\lambda_0) = p(\lambda_0) / N$。代入完全相同的 `.Average()` 公式：
-      $$\hat{I}_{\mathrm{term}} = \frac{1}{N}\left(\frac{g(\lambda_0)}{p(\lambda_0) / N} + 0 + 0 + 0\right) = \frac{1}{N} \cdot N \frac{g(\lambda_0)}{p(\lambda_0)} = \frac{g(\lambda_0)}{p(\lambda_0)}$$
-      由于生成 $\lambda_0$ 的随机数 $u \sim \mathcal{U}[0, 1)$，因此 $\lambda_0$ 的边缘分布密度本身就是 $p(\lambda_0)$，其期望为：
-      $$\mathbb{E}[\hat{I}_{\mathrm{term}}] = \int_{\Lambda} \frac{g(\lambda_0)}{p(\lambda_0)} p(\lambda_0)\,\mathrm{d}\lambda_0 = I$$
-    **架构收益**：把 `pdf[0]` 除以 $N$ 恰好抵消了末端 `.Average()` 固有的 $1/N$ 因子，等价于以离散概率 $1/N$ 存活的俄罗斯轮盘赌单样本估计。下游积分器与 `Film` 无需感知光线中途是否发生过色散，用同一套 `ToXYZ` 代码即可无偏处理非色散 4 波长与色散单波长路径！
-  - **幂等性边界防护**：首行 `if (SecondaryTerminated()) return;` 检查 `pdf[1..3]` 是否已为 `0`——若同一条光线在钻石内部连续经历多次色散反射/折射，绝不会把 `pdf[0]` 重复除以多次 `4`（否则会导致能量每弹射一次错误膨胀 4 倍）。
+  直觉上最容易产生三个疑问：**① 砍掉 $\lambda_1, \lambda_2, \lambda_3$ 只留 $\lambda_0$，会不会只剩蓝紫光而丢掉红绿光？② 丢掉 $3/4$ 的波长通道，总能量会不会变暗为原来的 $1/4$？③ 未触发色散时，后 3 个波长硬跟着 $\lambda_0$ 的路径走会不会偏色？** 以下逐一拆解：
+
+  1. **防线一：圆周循环分层 $u_i = (u + i/4) \bmod 1$ 保证 $\lambda_0$ 遍历全谱（消除色相偏差，见上图 a）**：
+     - **反例警示**：若采用固定格分层（令 0 号样本固定抽第一格 $u_0 \in [0, 0.25)$，对应 $360\text{–}490\,\mathrm{nm}$），则 $\lambda_0$ 永远被困在蓝紫光区——此时一旦杀掉 $\lambda_1..\lambda_3$，所有色散玻璃都会彻底变成纯蓝色（上图 c 蓝色点线反例 2）！
+     - **PBRT v4 机制**：输入的单一随机数 $u$ 取遍**完整区间 $[0, 1)$**，4 个槽位通过模 1 加法在首尾相接的圆环上等距旋转（Cranley–Patterson Rotation）：
+       - 光线 1（$u = 0.12$）：$\lambda_0 = 433\,\mathrm{nm}$（**蓝光当英雄**），按大折射角追踪蓝光路径；
+       - 光线 2（$u = 0.52$）：$\lambda_0 = 551\,\mathrm{nm}$（**绿光当英雄**，$\lambda_2, \lambda_3$ 自动模 1 绕回紫/青光区），按中折射角追踪绿光路径；
+       - 光线 3（$u = 0.86$）：$\lambda_0 = 663\,\mathrm{nm}$（**红光当英雄**，$\lambda_1, \lambda_2, \lambda_3$ 绕回蓝/绿/黄光区），按小折射角追踪红光路径。
+     - **双重收益**：对**单根非色散光线**，4 个波长依然严格落入 4 个等概率四分位区间（1 蓝、1 绿、1 黄、1 红），保持分层降噪；对**跨多根光线的 0 号槽位**，由于 $u \sim \mathcal{U}[0, 1)$，$\lambda_0$ 的边缘概率密度严格等于完整的 $p_{\mathrm{vis}}(\lambda)$，红橙黄绿青蓝紫每个波段当选“英雄”的概率与全谱重要性分布分毫不差。
+
+  2. **防线二：`pdf[0] /= 4` 俄罗斯轮盘赌权重补偿（消除亮度衰减偏差，见上图 b）**：
+     考察胶片端 `SampledSpectrum::ToXYZ`（`spectrum.cpp:213-215`）写死的 4 槽位算术平均估计量（记被积函数为 $g(\lambda) = \bar{m}(\lambda) L(\lambda)$，$N = 4$）：
+     - **未终止时**：4 个槽位均是对全谱积分 $I = \int_{360}^{830} g(\lambda)\,\mathrm{d}\lambda$ 的无偏估计，`.Average()` 求和再除以 $4$：
+       $$\hat{I}_{\mathrm{full}} = \frac{1}{4}\sum_{i=0}^{3} \frac{g(\lambda_i)}{p(\lambda_i)} \implies \mathbb{E}[\hat{I}_{\mathrm{full}}] = \frac{1}{4}\cdot 4 I = I$$
+     - **触发 `TerminateSecondary()` 后**：槽位 $1, 2, 3$ 的 `pdf[i] = 0`，`SafeDiv(a, 0)` 返回 `0`；若不修改 `pdf[0]`，`.Average()` 除以 `4` 会导致色散物体亮度暴跌至物理真值的 $\frac{1}{4}$（上图 c 紫色点划线反例 1）。将 0 号概率密度更新为 $p'(\lambda_0) = p(\lambda_0) / 4$，相当于给以 $1/4$ 份额存活下来的 $\lambda_0$ 乘上 **$4$ 倍存活补偿权重**，恰好抵消 `.Average()` 的 $\frac{1}{4}$：
+       $$\hat{I}_{\mathrm{term}} = \frac{1}{4}\left(\frac{g(\lambda_0)}{p(\lambda_0) / 4} + 0 + 0 + 0\right) = \frac{g(\lambda_0)}{p(\lambda_0)} \implies \mathbb{E}[\hat{I}_{\mathrm{term}}] = \int_{360}^{830} \frac{g(\lambda_0)}{p(\lambda_0)} p(\lambda_0)\,\mathrm{d}\lambda_0 = I$$
+     - **方差（彩色噪点）$\neq$ 色偏（Bias）（见上图 c）**：单根色散光线退化为只采样 1 个单色波长，因此在 1~16 SPP 低采样数下像素会出现红绿蓝颗粒闪烁（**高方差 Variance**）；但随着同一像素累积多根光线（SPP 增加），估计均值严格贴合理论真值虚线收敛，**数学期望色偏恒等于 $0$**。
+     - **幂等性边界防护**：首行 `if (SecondaryTerminated()) return;` 确保光线在钻石内部连续经历多次色散反射/折射时，只会在**第一次**色散界面将 `pdf[0]` 除以 `4`，绝不重复放大能量。
+
+  3. **防线三：非色散有色材质 vs 色散材质 vs 有色体积介质的路径共享边界（When & Where）**：
+     - **非色散有色表面（如漫反射贴图、黄金导体 `ConductorBxDF`、常数折射率有色玻璃）**：**不需要也不调用 `TerminateSecondary()`**！因为微表面半程法线分布 $D(\omega_{\mathrm{m}})$ 或余弦半球采样仅取决于几何粗糙度与法线，**方向采样 PDF $p(\omega_{\mathrm{i}})$ 与波长完全无关**——4 个波长走同一方向具有完全相同的几何路径 PDF，而黄金“红黄反射高、蓝光反射低”的光谱差异全部由 4 通道吞吐量向量 `SampledSpectrum beta` 逐分量各自相乘承载，零近似、零色偏。
+     - **色散电介质界面（`DielectricMaterial` / `ThinDielectricMaterial`，`materials.h:186, 231`）**：不仅折射角 $\theta_t(\eta(\lambda))$ 随波长分叉，连菲涅尔反射/透射分支选择概率 $F(\eta(\lambda))$ 也依赖波长。因此只要 `!eta.Is<ConstantSpectrum>()`，立即调用 `TerminateSecondary()` 退化为单英雄波长追踪，彻底规避跨波长路径 PDF 不一致。
+     - **有色非均匀体积散射（第 14.2 章 `VolPathIntegrator`）**：自由程距离采样 PDF 依赖波长相关的消光系数 $\sigma_{\mathrm{t}}(\lambda_0)$，但空间射线仍是同一直线无需分裂。届时 PBRT v4 不杀死伴随波长，而是采用**单路径四波长平衡启发式 MIS**（用 4 个波长路径概率的算术平均 $\frac{1}{4}\sum_{j=0}^3 p_j(\text{path})$ 作为分母），在保留全部 4 个波长降噪优势的同时严格维持零色偏。
 
 ---
 
