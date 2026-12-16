@@ -69,8 +69,8 @@
 ### Part II: 几何、采样与成像管线 (Rays, Shapes & Sampling)
 - [x] **Ch 05. Cameras and Film** — [notes/ch05-cameras-film.md](./notes/ch05-cameras-film.md)
   - `5.1` `CameraTransform`（`CameraWorld` 防浮点精度退化）、测量方程 $W_{\mathrm{e}}$、双向容错数值光线微分与 `Approximate_dp_dxy` 超采样兜底 · `5.2` 四级投影坐标链、正交/透视矩阵、薄透镜景深与弥散圆推导、`PerspectiveCamera::We` 的 $\cos^4\theta$ 雅可比严格证明 · `5.3` `SphericalCamera` 八面体等面积全景与跨界镜像折叠、`RealisticCamera` 球面透镜组追迹、厚透镜主平面自动调焦、64 桶径向出瞳旋转采样与 $\frac{\cos^4\theta}{p_{\mathrm{pupil}} z_{\mathrm{rear}}^2}$ 渐晕权重证明 · `5.4` `PixelSensor` 24 色卡最小二乘标定、v4 滤波器重要性采样（无锁单像素 `AddSample` vs 原子 `AddSplat`）及 `RGBFilm / GBufferFilm / SpectralFilm`
-- [ ] **Ch 06. Shapes** — [notes/ch06-shapes.md](notes/ch06-shapes.md)
-  - `6.1` `Shape` 接口（求交、包围盒、表面积采样、立体角采样） · `6.2–6.4` 二次曲面（`Sphere` / `Cylinder` / `Disk` 偏导数 $\partial p/\partial u, \partial n/\partial u$） · `6.5` `TriangleMesh`（Watertight 水密求交、重心插值） · `6.6` `BilinearPatch` · `6.7` `Curve`（毛发/草叶三次 Bézier 递归求交） · `6.8` **浮点舍入误差管理**（IEEE 754、`γ_n` 上界、`Interval` 区间算术、`pError` 光线起点偏移算法）
+- [x] **Ch 06. Shapes** — [notes/ch06-shapes.md](./notes/ch06-shapes.md)
+  - `6.1` `Shape` `TaggedPointer` 接口、局部/渲染空间存储权衡、法线手性异或准则与面积/立体角双采样契约 · `6.2–6.4` 二次曲面（`Sphere / Cylinder / Disk` 切向距离判别式防大数相消、重投影精化、Weingarten 法线偏导方程与球体小张角泰勒圆锥采样） · `6.5` 8 字节 `Triangle`、无裂缝置换细分、**Woop 2013 水密射线空间三角形求交**与 Arvo 球面三角形 + 余弦双线性扭曲采样 · `6.6` v4 原生 `BilinearPatch` 直纹共面二次方程求交与 Ureña 球面矩形采样 · `6.7` `Curve` 三次 Bézier 极花转换、射线正交投影与 Wang 定理自适应递归求交 · `6.8` **IEEE 754 浮点误差严格管理**（$\varepsilon_{\mathrm{m}}$、`γ_n` 累积界、`NextFloatUp/Down` 定向舍入 `Interval`、`pError` 误差盒与 `OffsetRayOrigin` 法向逃逸证明）
 - [ ] **Ch 07. Primitives and Intersection Acceleration** — [notes/ch07-primitives-bvh.md](notes/ch07-primitives-bvh.md)
   - `7.1` `Primitive` 接口（几何图元、变换/实例化图元、动画图元） · `7.2` `Aggregate` 抽象 · `7.3` `BVHAggregate`（SAH 分桶、Morton 码 HLBVH、32 字节紧凑线性节点、快速射线-AABB 遍历技巧）
 - [ ] **Ch 08. Sampling and Reconstruction** — [notes/ch08-sampling-reconstruction.md](notes/ch08-sampling-reconstruction.md)
