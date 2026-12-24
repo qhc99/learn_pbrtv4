@@ -95,17 +95,19 @@
 ## 7.3 `BVHAggregate`：分桶 SAH、莫顿码 HLBVH 与 32 字节无指针遍历
 
 ### 1. 构建期内存模型与两道退化几何防死循环护栏
-源码位置：[cpu/aggregates.cpp (L137-L266)](../pbrt-v4/src/pbrt/cpu/aggregates.cpp#L137)
+源码位置：[cpu/aggregates.cpp (L137-L266)](../pbrt-v4/src/pbrt/cpu/aggregates.cpp#L137) · [util/vecmath.h (L1306-L1330)](../pbrt-v4/src/pbrt/util/vecmath.h#L1306)
+
+![同质心几何成因、缺失护栏时的 SAH 爆栈链路与 HLBVH 量化坍缩溢出](assets/ch07_cocentric_aabb_pitfall.png)
 
 - **真实问题与失效症状（Why）**：
-  多线程递归建树期间频繁分配数千万个指针式临时节点 `BVHBuildNode`，若走全局堆分配器（`new/malloc`）会引发严重的多核锁竞争与内存碎片；此外，美术导出的网格常包含完全重合的双面贴花、同心球壳或大量共享同一包围盒质心的退化面片——若分割逻辑未能将图元切分为两个非空真子集（产生 `0` vs `N` 的空切分），递归将无限深入直至爆栈崩溃（Stack Overflow）。
+  多线程递归建树期间频繁分配数千万个指针式临时节点 `BVHBuildNode`，若走全局堆分配器（`new/malloc`）会引发严重的多核锁竞争与内存碎片；此外，生产场景普遍存在大量**不同图元共享同一个 AABB 中心点（同质心）**的几何构型——例如轴对齐矩形沿对角线剖分的两个三角形（各自几何重心不同，但 AABB 均为整张矩形，中心 100% 重合）、双层玻璃/双面贴花、十字交叉植被广告牌以及同心多层壳体（如上图 a）。若分割逻辑在质心完全重合且 $N > \mathrm{maxPrimsInNode}$ 时未能优雅退出或强制均分，将恒产生 `(N, 0)` 空切分，导致递归无限深入直至爆栈崩溃（Stack Overflow）。
 - **核心架构与防护机制（How & Code Audit）**：
   1. **线程局部单调内存池（`ThreadLocal<Allocator>`）+ 叶图元连续重排（`orderedPrims`）**：
      - 每个工作线程持有独立的 `pstd::pmr::monotonic_buffer_resource` 线性指针碰撞分配器（`aggregates.cpp:157-164`），建树期零锁分配 `BVHBuildNode`；拍平为紧凑 `LinearBVHNode[]` 数组后，随栈帧析构一次性整块回收全部临时节点内存；
      - 建立叶子节点时，通过 `std::atomic<int> orderedPrimsOffset` 原子申请连续槽位（`fetch_add(n)`），将同一叶节点的图元紧凑排列进 `orderedPrims` 并最终 `primitives.swap(orderedPrims)`——使叶节点仅需记录 `firstPrimOffset` 与 `nPrimitives` 即可顺序预取，省去二级索引数组。
   2. **代码审计必查的两道死循环护栏**：
-     - **护栏一（同质心早退，`aggregates.cpp:229`）**：选定质心包围盒跨度最大的主轴 `dim = centroidBounds.MaxDimension()` 后，立即检查 `if (centroidBounds.pMax[dim] == centroidBounds.pMin[dim])`。一旦相等（说明该子树所有图元的三维质心在空间同一点完全重合，任何基于质心的平面切分都必然失效），**无视 `maxPrimsInNode` 限制，立即将当前全部图元打包为单个叶节点返回**（同时注意 `flattenBVH` 断言单叶图元数 `< 65536`）。
-     - **护栏二（`Middle` 中点切分失败直落 `EqualCounts`，`aggregates.cpp:242-254`）**：`SplitMethod::Middle` 取轴中点 `pmid` 调用 `std::partition`；当大量大包围盒严重重叠偏斜导致 `midIter == begin || midIter == end` 时，源码**故意不执行 `break`，直接顺延落入（Fall-through）下一个 `case SplitMethod::EqualCounts`**，用 `std::nth_element` 强制对半切分，彻底根除空子集递归。
+     - **护栏一（同质心早退，`aggregates.cpp:229`）**：选定质心包围盒跨度最大的主轴 `dim = centroidBounds.MaxDimension()` 后，立即检查 `if (centroidBounds.pMax[dim] == centroidBounds.pMin[dim])`（最大跨度轴为 0 意味着三维质心全部坍缩于单点 $\mathbf{c}^*$）。若缺失此护栏（见上图 b）：`Bounds3::Offset` 跳过除法返回 `0`，所有 $N$ 个图元全部落入 `buckets[0]`；尽管 `minCost > leafCost`，但因 $N > \mathrm{maxPrimsInNode}$ 仍强制进入 `std::partition`，谓词 `b <= 0` 对所有图元恒为真，切出左子树 $N$ 个、右子树 $0$ 个图元的死循环。PBRT v4 检出该条件后**直接放弃空间划分，将全部 $N$ 个图元打包为单个叶节点返回**（注意：当极端资产出现 $N \ge 65536$ 个同心图元时，单叶打包会溢出 `LinearBVHNode::nPrimitives` 的 `uint16_t` 上界，工业级渲染器在 $N > \mathrm{maxPrimsInNode}$ 且同质心时应改按数组下标 `mid = N / 2` 对半硬切）。
+     - **护栏二（`Middle` 中点切分失败直落 `EqualCounts`，`aggregates.cpp:242-254`）**：`SplitMethod::Middle` 取轴中点 `pmid` 调用 `std::partition`；当浮点舍入使全部质心满足 `c >= pmid` 导致 `midIter == begin || midIter == end` 时，源码**故意不执行 `break`，直接顺延落入（Fall-through）下一个 `case SplitMethod::EqualCounts`**，用 `std::nth_element` 强制对半切分，彻底根除空子集递归。
 
 ---
 
@@ -153,8 +155,9 @@
        - 若当前区间首尾图元在该位值相同（`(m[0] & mask) == (m[n-1] & mask)`），直接跳过该层测试 `bitIndex - 1`（零空节点浪费）；
        - 否则由于数组已按莫顿码升序排列，该位必在区间内单调从 `0` 跳变为 `1`，调用二分查找 `FindInterval` 在 $O(\log n)$ 时间内精确定位跳变点 `splitOffset`，按 `axis = bitIndex % 3`（`0->X, 1->Y, 2->Z`）一分为二；
      - **上层 `buildUpperSAH`（`aggregates.cpp:626-702`）**：纯莫顿中点切分在粗尺度上不感知大跨度空白走廊，因此收集所有已建好的数千个 `LBVHTreelet` 根节点，在顶层运行 12 桶分桶 SAH 将它们组装成高质量顶层树（此处遍历代价系数降为 `0.125f`，因为遍历一个顶层节点的代价远小于其下方整棵 Treelet 子树的求交代价）。
-- **源码边界缺陷审计提示（Zero Error Concealment）**：
-  - 查阅 `aggregates.cpp:650-652` 可见官方源码留有一处 `// FIXME` 断言 `CHECK_NE(centroidBounds.pMax[dim], centroidBounds.pMin[dim]);`：尽管不同 `LBVHTreelet` 的**内部图元质心**属于不同的高 12 位莫顿体素，但 `treeletRoots[i]->bounds` 是该簇图元**完整包围盒的并集**——若两个不同体素内的图元拥有极大且对称包裹的包围盒，使得各簇外包 AABB 的几何中心恰好重合，该断言将触发崩溃。在工业级移植实现中，此处不应使用 `CHECK_NE` 中止，而应对齐 `buildRecursive` 退化回 `(start + end) / 2` 等量切分兜底。
+- **源码边界深度审计（`buildUpperSAH` 单调分离不变量 vs `emitLBVH` 量化同质心 `uint16_t` 溢出）**：
+  1. **为什么 `buildUpperSAH`（`aggregates.cpp:652`）的 `CHECK_NE` 在正常有限浮点坐标下不会触发**：官方源码在此处留有 `// FIXME` 与 `CHECK_NE(centroidBounds.pMax[dim], centroidBounds.pMin[dim])`。由代数单调性可严格证明：任意两个不同的 12 位莫顿 `LBVHTreelet` $U \neq V$ 必在至少一个坐标轴 $d$ 上分属不同粗体素（设 $\forall i \in U, \forall j \in V,\ c_{i,d} < c_{j,d}$）；在 $U$ 中取达到右极值 $B_U = \max_{i\in U} p_{\max,i,d}$ 的图元 $j^*$，因并集左界 $A_U \le p_{\min,j^*,d}$ 且 IEEE 754 浮点加法保单调，必有外包盒中心 $C_{U,d} = \frac{1}{2}(A_U + B_U) \le c_{j^*,d} < c_{k^*,d} \le C_{V,d}$，故不同 Treelet 的外包 AABB 中心在分界轴上严格分离。
+  2. **HLBVH 真正的生产级隐患——大场景微小高模“量化同质心”溢出（`aggregates.cpp:443, 500`）**：HLBVH 将全局场景按每轴 $2^{10} = 1024$ 格均匀量化。若在 $10\,\mathrm{km}$ 大地形中放置一块含 $80,000$ 个三角形的 $5\,\mathrm{cm}$ 精细怀表，单格莫顿体素宽达 $9.76\,\mathrm{m}$，整块怀表的 $80,000$ 个三角形将量化为**完全相同的 30 位莫顿码**；`emitLBVH` 一路递归跳过 30 层至 `bitIndex == -1` 后，直接生成 `nPrimitives = 80,000` 的巨型单叶节点，在 `flattenBVH` 中触发 `CHECK_LT(node->nPrimitives, 65536)` 崩溃（Release 模式下 `uint16_t` 静默截断回绕丢失 65,536 个面片）。工业级修复同样是在 `bitIndex == -1 && nPrimitives > maxPrimsInNode` 时改按数组下标 `nPrimitives / 2` 对半切分。
 
 ---
 
