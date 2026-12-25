@@ -18,9 +18,11 @@
      $$\tilde{f}(x) = f(x)\cdot Ш_T(x) \quad \Longleftrightarrow \quad \tilde{F}(\omega) = F(\omega) * Ш_{1/T}(\omega) = \sum_{k=-\infty}^{\infty} F\!\left(\omega - \frac{k}{T}\right)$$
   2. **奈奎斯特–香农准则与混叠折叠**：设信号最高截止频率为 $\omega_{\max}$，奈奎斯特频率定义为 $\omega_{\mathrm{N}} = \frac{1}{2T}$。仅当 $\frac{1}{T} > 2\omega_{\max}$（即 $\omega_{\max} < \omega_{\mathrm{N}}$）时各周期副本互不重叠，频域乘理想矩形低通窗 $\Pi_{2\omega_{\mathrm{N}}}(\omega)$（对应空域卷积理想核 $\operatorname{sinc}(x/T) = \frac{\sin(\pi x/T)}{\pi x/T}$）即可零误差还原 $f(x)$；反之当 $\omega_{\max} \ge \omega_{\mathrm{N}}$ 时，相邻副本的高频尾部折叠闯入基带 $[-\omega_{\mathrm{N}}, \omega_{\mathrm{N}}]$ **冒充低频信号**（上图 a 橙色阴影区），采样完成后任何后置滤波均无法再将其剥离。
 
-### 2. 光线追踪与传统数字信号处理的两处根本差异
-1. **无法执行解析预滤波（Pre-filtering）**：阶跃几何轮廓的频谱按 $1/\omega$ 缓慢衰减，带宽严格无穷（$\omega_{\max} = \infty$）；而在发射射线求交前，连续函数 $L(x, y)$ 根本未知，无法在采样前先与低通核做解析卷积砍掉超奈奎斯特高频。
-2. **破局路线（非均匀随机采样 + 紧支撑重构核）**：打破规则网格周期性（引入抖动或低差异置乱），破坏 $Ш_{1/T}(\omega)$ 的离散相干尖峰，**将结构化高频混叠摩尔纹打散为人眼视觉容忍度极高的非相干宽带噪声**；再用有限半径重构核替代无限长且剧烈振铃的理想 $\operatorname{sinc}$。
+### 2. 光线追踪与传统数字信号处理的两处根本差异（Pre-aliasing vs Post-aliasing）
+1. **无法执行解析预滤波（Pre-filtering）**：阶跃几何轮廓的频谱按 $1/\omega$ 缓慢衰减，带宽严格无穷（$\omega_{\max} = \infty$）；而在发射射线求交前，连续函数 $L(x, y)$ 根本未知，无法在采样前先与低通核做解析卷积砍掉超奈奎斯特高频。由此产生两阶段走样区分：
+   - **采样前混叠（Pre-aliasing）**：采样阶段欠采样导致高频副本折叠闯入基带 $[-\omega_{\mathrm{N}}, \omega_{\mathrm{N}}]$；
+   - **重构后混叠（Post-aliasing）**：重构滤波核的频域响应未能在 $|\omega| > \omega_{\mathrm{N}}$ 处完全归零（如 `BoxFilter` 的宽 $\operatorname{sinc}$ 旁瓣），导致基带外的周期延拓副本残余漏入最终图像。
+2. **破局路线（非均匀随机采样 + 紧支撑重构核）**：打破规则网格周期性（引入抖动或低差异置乱），破坏 $Ш_{1/T}(\omega)$ 的离散相干尖峰，**将结构化高频混叠摩尔纹打散为人眼视觉容忍度极高的非相干宽带噪声**；再用高阻带抑制的有限半径重构核压低 Post-aliasing。
 
 ---
 
@@ -124,10 +126,12 @@ uint32_t operator()(uint32_t v) const {
      while (1 - (base - 1) * invBaseM < 1 && reversedDigits < limit) { ... }
      ```
   3. **中国剩余定理（CRT）$O(1)$ 反解跨像素全局序号**（`samplers.h:51-69`）：
-     - 为使相邻像素共享同一条全局低差异序列，前两维分别放大 $S_0 = 2^{j_0} \ge \min(W, 128)$ 与 $S_1 = 3^{j_1} \ge \min(H, 128)$ 倍铺满 $128\times 128$ 像素砖块（限制 `MaxHaltonResolution = 128` 防止超大分辨率吃光单精度尾数导致像素内坐标量子化）。
-     - 放大 $2^{j_0}$ 倍等价于把 $\Phi_2(a)$ 小数点后前 $j_0$ 位移入整数部分 `pm.x = p.x mod 128`。调用 `x_0 = InverseRadicalInverse(pm.x, 2, j_0)` 与 `x_1 = InverseRadicalInverse(pm.y, 3, j_1)` 把像素整数位重新翻转回来，问题即化为求解同余方程组：
-       $$a \equiv x_0 \pmod{2^{j_0}}, \qquad a \equiv x_1 \pmod{3^{j_1}}$$
-       因 $\gcd(2^{j_0}, 3^{j_1}) = 1$，初始化期用扩展欧几里得算法预计算乘法逆元 `multInverse[0..1]`，`StartPixelSample` 即可一步算出落入该像素的首个全局序号 $a_0$，同像素第 $k$ 个样本直接跨步 $a_k = a_0 + k\cdot(2^{j_0} 3^{j_1})$；`GetPixel2D()` 右移剥离已被像素整数坐标占用的低 $j_0, j_1$ 位即可还原满精度亚像素坐标。
+     - 为使相邻像素共享同一条全局低差异序列，前两维分别放大 $S_0 = 2^{j_0} \ge \min(W, 128)$ 与 $S_1 = 3^{j_1} \ge \min(H, 128)$ 倍铺满 $128\times 128$ 像素砖块（限制 `MaxHaltonResolution = 128` 是因为单精度浮点仅 24 位有效二进制位，若在大分辨率下无上限放大，减去整数像素坐标后剩余给像素内部的小数有效位会严重不足而发生网格量子化）。
+     - **位翻转到同余方程的直觉桥梁**：将二进制小数 $\Phi_2(a) = 0.d_0 d_1 \dots d_{j_0-1}\dots$ 乘以 $2^{j_0}$ 后，其整数部分 $(d_0 d_1 \dots d_{j_0-1})_2 = p_x \bmod 128$ 恰好是由 $a$ 的最低 $j_0$ 个二进制位**镜像翻转**拼成的。因此调用 `x_0 = InverseRadicalInverse(pm.x, 2, j_0)`（及 3 进制 `x_1`）把这 $j_0, j_1$ 位重新镜面翻转回来，就得到了 $a$ 除以 $S_0 = 2^{j_0}$ 和 $S_1 = 3^{j_1}$ 必须满足的精确余数：
+       $$a \equiv x_0 \pmod{S_0}, \qquad a \equiv x_1 \pmod{S_1}$$
+     - 因 $\gcd(2^{j_0}, 3^{j_1}) = 1$，初始化期用扩展欧几里得算法预计算乘法逆元 $M_0 = S_1^{-1} \bmod S_0$ 与 $M_1 = S_0^{-1} \bmod S_1$（`multInverse[0..1]`），由中国剩余定理闭式解出落入该像素的首个全局序号（注意第一项含因子 $S_1$ 故模 $S_1$ 为 $0$，模 $S_0$ 则因 $S_1 M_0 \equiv 1$ 恰好还原 $x_0$，第二项对称）：
+       $$a_0 = \big(x_0 \cdot S_1 \cdot M_0 + x_1 \cdot S_0 \cdot M_1\big) \bmod (S_0 S_1)$$
+       同像素第 $k$ 个样本直接跨步 $a_k = a_0 + k\cdot(S_0 S_1)$；`GetPixel2D()` 通过 `haltonIndex >> j_0` 与 `haltonIndex / S_1` 剥离已被像素整数坐标占用的低位，直接还原无精度损失的亚像素偏移。
 
 ---
 
@@ -145,8 +149,8 @@ uint32_t operator()(uint32_t v) const {
 
 PBRT v4 同时内置三代 Sobol' 采样器，其中 **`ZSobolSampler` 是全系统的默认采样器**：
 
-1. **`SobolSampler`（全局屏幕空间矩阵求逆版）**：
-   类似 Halton，将第 `0, 1` 维放大至画幅 `scale = RoundUpPow2(max(W, H))`，用 Grünschloss $\mathbb{F}_2$ 逆矩阵查表 `SobolIntervalToIndex` 反解落入像素 `p` 的全局 `sobolIndex`。*短板*：为能反解区间，第 `0, 1` 维无法施加完整 Owen 置乱，且高维全局生成矩阵偶发跨像素条带。
+1. **`SobolSampler`（全局屏幕空间 $\mathbb{F}_2$ 矩阵求逆版，`lowdiscrepancy.h:254-275`）**：
+   类似 Halton，将第 `0, 1` 维放大至 2 幂次画幅 `scale = 2^m >= max(W, H)`。因为 Sobol' 前两维的最高 $m$ 个小数位（即整数像素坐标 $(p_x, p_y)$）是由全局序号 $a$ 的低 $2m$ 位经 $\mathbb{F}_2$ 线性矩阵变换生成的，当固定像素内第 `frame` 个样本时，反解全局序号等价于在 $\mathbb{F}_2$ 上求解一个 $2m \times 2m$ 满秩线性方程组——`SobolIntervalToIndex` 直接乘预求逆矩阵 `VdCSobolMatricesInv` 在 $O(m)$ 次异或内一步解出全局 `sobolIndex`。*短板*：为维持线性可逆性，第 `0, 1` 维无法在反演前施加非线性 Owen 置乱，且高维全局矩阵偶发跨像素结构伪影。（注：`samplers.h:575` 还包含专供 CPU 马尔可夫链蒙特卡洛主样本空间大步重置/小步正态扰动延迟同步的 `MLTSampler`，属第 16 章扩展积分器组件。）
 2. **`PaddedSobolSampler`（逐像素独立填充版）**：
    彻底抛弃跨像素全局索引——每个像素每一对 2D（或 1D）调用都只用质量最优的前两维 Sobol' 矩阵（`dim 0, 1`），靠 `PermutationElement(sampleIndex, SPP, Hash(pixel, dim, seed))` 在各维度间独立随机打乱序号配对。*短板*：像素与相邻像素之间完全独立哈希，屏幕空间误差呈**平坦白噪声频谱**（见图 1b 橙色虚线与左插图，低频斑块明显）。
 3. **`ZSobolSampler`（莫顿曲线四叉树索引版 —— PBRT v4 默认首选，`samplers.h:218-315`）**：
